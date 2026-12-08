@@ -102,7 +102,7 @@ private fun OpenTuneScreen(player: MediaController?) {
         }
         scope.launch {
             loading = true
-            status = "Ищем в подключённых источниках…"
+            status = "Ищем в Audius и локальной библиотеке…"
             val combined = mutableListOf<Track>()
             var sourceError: String? = null
             if (term.isNotEmpty()) {
@@ -116,7 +116,7 @@ private fun OpenTuneScreen(player: MediaController?) {
             }
             results = combined.distinctBy { it.id }
             status = when {
-                combined.isNotEmpty() -> "Найдено: ${combined.size}. SoundCloud подключим после настройки credentials."
+                combined.isNotEmpty() -> "Найдено: ${combined.size}."
                 sourceError != null -> "Ошибка источника: $sourceError"
                 else -> "Ничего не найдено. Попробуй другой запрос."
             }
@@ -155,7 +155,7 @@ private fun OpenTuneScreen(player: MediaController?) {
                 }) { Text(if (hasLocalPermission) "Показать музыку телефона" else "Подключить музыку телефона") }
             }
             Text(status, style = MaterialTheme.typography.bodySmall, color = Color.LightGray)
-            Text("Audius • Локальная музыка • SoundCloud (ожидает credentials)",
+            Text("Audius • Локальная музыка",
                 style = MaterialTheme.typography.labelSmall)
             LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(results, key = { it.id }) { track ->
