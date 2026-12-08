@@ -69,6 +69,8 @@ private val Panel = Color(0xFF171923)
 private val Violet = Color(0xFFB99BFF)
 private val Muted = Color(0xFF9699A8)
 
+private enum class PlayerTab { HOME, LIBRARY, FAVORITES }
+
 @Composable
 private fun OpenTuneTheme(content: @Composable () -> Unit) {
     MaterialTheme(
@@ -91,8 +93,9 @@ private fun OpenTuneScreen(player: MediaController?) {
     val scope = rememberCoroutineScope()
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     var source by remember { mutableStateOf(MusicSource.AUDIUS) }
-    var query by remember { mutableStateOf("") }
+    var selectedTab by remember { mutableStateOf(PlayerTab.HOME) }
     var results by remember { mutableStateOf<List<Track>>(emptyList()) }
+    val favorites = remember { mutableStateListOf<Track>() }
     var currentTrack by remember { mutableStateOf<Track?>(null) }
     var isPlaying by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(false) }
@@ -117,44 +120,34 @@ private fun OpenTuneScreen(player: MediaController?) {
         status = "Сейчас играет: ${track.title}"
     }
 
-    fun loadLibrary(term: String = query) {
+    fun loadLibrary() {
         if (!hasLocalPermission) {
-            status = "Разреши доступ к аудиофайлам телефона в шторке источников."
+            status = "Разреши доступ к аудиофайлам телефона."
             return
         }
         scope.launch {
             loading = true
             status = "Сканируем локальную библиотеку…"
-            runCatching { LocalMusicRepository.search(context, term.trim()) }
+            runCatching { LocalMusicRepository.search(context, "") }
                 .onSuccess {
                     results = it
-                    status = if (it.isEmpty()) "В локальной библиотеке пока ничего не найдено." else "Найдено на телефоне: ${it.size}"
+                    status = if (it.isEmpty()) "В локальной библиотеке пока ничего не найдено." else "Треки на телефоне: ${it.size}"
                 }
                 .onFailure { status = "Не удалось прочитать библиотеку: ${it.message}" }
             loading = false
         }
     }
 
-    fun search() {
+    fun loadAudius() {
         scope.launch {
             loading = true
-            status = if (source == MusicSource.AUDIUS) "Ищем в Audius…" else "Ищем на телефоне…"
-            if (source == MusicSource.AUDIUS) {
-                runCatching { AudiusApi.searchTracks(query.trim()) }
-                    .onSuccess {
-                        results = it
-                        status = if (it.isEmpty()) "Ничего не найдено. Попробуй другой запрос." else "Найдено в Audius: ${it.size}"
-                    }
-                    .onFailure { status = "Audius временно недоступен: ${it.message}" }
-            } else {
-                if (!hasLocalPermission) status = "Сначала разреши доступ к музыке телефона."
-                else runCatching { LocalMusicRepository.search(context, query.trim()) }
-                    .onSuccess {
-                        results = it
-                        status = if (it.isEmpty()) "В локальной библиотеке ничего не найдено." else "Найдено на телефоне: ${it.size}"
-                    }
-                    .onFailure { status = "Ошибка локальной библиотеки: ${it.message}" }
-            }
+            status = "Загружаем популярное из Audius…"
+            runCatching { AudiusApi.trendingTracks() }
+                .onSuccess {
+                    results = it
+                    status = if (it.isEmpty()) "Audius пока не вернул треки." else "Популярное в Audius"
+                }
+                .onFailure { status = "Audius временно недоступен: ${it.message}" }
             loading = false
         }
     }
@@ -180,20 +173,12 @@ private fun OpenTuneScreen(player: MediaController?) {
         hasLocalPermission = granted
         if (granted) {
             source = MusicSource.LOCAL
-            loadLibrary("")
+            selectedTab = PlayerTab.LIBRARY
+            loadLibrary()
         } else status = "Доступ к локальной музыке не предоставлен."
     }
 
-    LaunchedEffect(Unit) {
-        loading = true
-        runCatching { AudiusApi.trendingTracks() }
-            .onSuccess {
-                results = it
-                status = if (it.isEmpty()) "Audius готов к поиску. Введи название трека." else "Популярное в Audius"
-            }
-            .onFailure { status = "Audius готов к поиску. ${it.message ?: ""}" }
-        loading = false
-    }
+    LaunchedEffect(Unit) { loadAudius() }
 
     ModalNavigationDrawer(
         drawerState = drawerState,
@@ -209,15 +194,9 @@ private fun OpenTuneScreen(player: MediaController?) {
                     selected = source == MusicSource.AUDIUS,
                     onClick = {
                         source = MusicSource.AUDIUS
-                        query = ""
+                        selectedTab = PlayerTab.HOME
                         scope.launch { drawerState.close() }
-                        scope.launch {
-                            loading = true
-                            runCatching { AudiusApi.trendingTracks() }
-                                .onSuccess { results = it; status = "Популярное в Audius" }
-                                .onFailure { status = "Audius временно недоступен: ${it.message}" }
-                            loading = false
-                        }
+                        loadAudius()
                     },
                     modifier = Modifier.padding(horizontal = 12.dp),
                     colors = NavigationDrawerItemDefaults.colors(
@@ -233,8 +212,8 @@ private fun OpenTuneScreen(player: MediaController?) {
                         scope.launch { drawerState.close() }
                         if (hasLocalPermission) {
                             source = MusicSource.LOCAL
-                            query = ""
-                            loadLibrary("")
+                            selectedTab = PlayerTab.LIBRARY
+                            loadLibrary()
                         } else permissionLauncher.launch(audioPermission())
                     },
                     modifier = Modifier.padding(horizontal = 12.dp),
@@ -245,7 +224,7 @@ private fun OpenTuneScreen(player: MediaController?) {
                     )
                 )
                 Spacer(Modifier.height(18.dp))
-                Text("Источник по умолчанию: Audius", modifier = Modifier.padding(horizontal = 22.dp),
+                Text("По умолчанию: Audius", modifier = Modifier.padding(horizontal = 22.dp),
                     color = Muted, style = MaterialTheme.typography.bodySmall)
             }
         }
@@ -257,8 +236,14 @@ private fun OpenTuneScreen(player: MediaController?) {
                     title = {
                         Column {
                             Text("OpenTune", fontWeight = FontWeight.Bold)
-                            Text(if (source == MusicSource.AUDIUS) "ИГРАЕТ МИР" else "ТВОЯ БИБЛИОТЕКА",
-                                color = Muted, style = MaterialTheme.typography.labelSmall)
+                            Text(
+                                when (selectedTab) {
+                                    PlayerTab.HOME -> "МУЗЫКА БЕЗ ГРАНИЦ"
+                                    PlayerTab.LIBRARY -> "ТВОЯ БИБЛИОТЕКА"
+                                    PlayerTab.FAVORITES -> "ИЗБРАННОЕ"
+                                },
+                                color = Muted, style = MaterialTheme.typography.labelSmall
+                            )
                         }
                     },
                     navigationIcon = {
@@ -270,18 +255,49 @@ private fun OpenTuneScreen(player: MediaController?) {
                 )
             },
             bottomBar = {
-                currentTrack?.let { track ->
-                    Surface(color = Panel, tonalElevation = 8.dp) {
+                Column {
+                    currentTrack?.let { track ->
+                        Surface(color = Panel, tonalElevation = 8.dp) {
+                            Row(
+                                Modifier.fillMaxWidth()
+                                    .clickable {
+                                        if (isPlaying) { player?.pause(); isPlaying = false }
+                                        else { player?.play(); isPlaying = true }
+                                    }
+                                    .padding(horizontal = 18.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(track.title, maxLines = 1, fontWeight = FontWeight.SemiBold)
+                                    Text(track.artist, color = Muted, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                                }
+                                Text(if (isPlaying) "Ⅱ" else "▶", color = Violet, style = MaterialTheme.typography.headlineSmall)
+                            }
+                        }
+                    }
+                    Surface(color = Color(0xFF10111A), tonalElevation = 12.dp) {
                         Row(
-                            Modifier.fillMaxWidth().clickable { if (isPlaying) { player?.pause(); isPlaying = false } else { player?.play(); isPlaying = true } }
-                                .padding(horizontal = 18.dp, vertical = 12.dp),
+                            Modifier.fillMaxWidth().height(68.dp).padding(horizontal = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(track.title, maxLines = 1, fontWeight = FontWeight.SemiBold)
-                                Text(track.artist, color = Muted, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                            BottomNavItem("⌂", "Главная", selectedTab == PlayerTab.HOME) {
+                                selectedTab = PlayerTab.HOME
+                                if (source != MusicSource.AUDIUS) {
+                                    source = MusicSource.AUDIUS
+                                    loadAudius()
+                                }
                             }
-                            Text(if (isPlaying) "Ⅱ" else "▶", color = Violet, style = MaterialTheme.typography.headlineSmall)
+                            BottomNavItem("▥", "Библиотека", selectedTab == PlayerTab.LIBRARY) {
+                                if (hasLocalPermission) {
+                                    selectedTab = PlayerTab.LIBRARY
+                                    source = MusicSource.LOCAL
+                                    loadLibrary()
+                                } else permissionLauncher.launch(audioPermission())
+                            }
+                            BottomNavItem("♡", "Избранное", selectedTab == PlayerTab.FAVORITES) {
+                                selectedTab = PlayerTab.FAVORITES
+                            }
                         }
                     }
                 }
@@ -291,60 +307,65 @@ private fun OpenTuneScreen(player: MediaController?) {
                 Modifier.fillMaxSize().padding(padding).padding(horizontal = 18.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                Spacer(Modifier.height(4.dp))
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(28.dp),
-                    colors = CardDefaults.cardColors(containerColor = Panel)
-                ) {
-                    Box(
-                        Modifier.fillMaxWidth()
-                            .background(Brush.linearGradient(listOf(Color(0xFF302747), Color(0xFF191A26), Color(0xFF11131B))))
-                            .padding(horizontal = 22.dp, vertical = 26.dp)
+                if (selectedTab == PlayerTab.HOME) {
+                    Spacer(Modifier.height(4.dp))
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(28.dp),
+                        colors = CardDefaults.cardColors(containerColor = Panel)
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                            Text("ТВОЯ МУЗЫКА. БЕЗ ГРАНИЦ.", color = Violet,
-                                style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                            Text("Музыка без\nграниц", style = MaterialTheme.typography.headlineLarge,
-                                fontWeight = FontWeight.Bold, color = Color.White)
-                            Text("Открой для себя что-нибудь новое.", color = Color(0xFFCAC6D5))
-                            Box(
-                                Modifier.size(width = 76.dp, height = 48.dp).clip(CircleShape)
-                                    .background(Violet).clickable(enabled = !loading) { playRandomAudius() },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text("▶", color = Color(0xFF17121F), style = MaterialTheme.typography.headlineSmall)
+                        Box(
+                            Modifier.fillMaxWidth()
+                                .background(Brush.linearGradient(listOf(Color(0xFF302747), Color(0xFF191A26), Color(0xFF11131B))))
+                                .padding(horizontal = 22.dp, vertical = 26.dp)
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                Text("ТВОЯ МУЗЫКА. БЕЗ ГРАНИЦ.", color = Violet,
+                                    style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                Text("Музыка без\nграниц", style = MaterialTheme.typography.headlineLarge,
+                                    fontWeight = FontWeight.Bold, color = Color.White)
+                                Text("Открой для себя что-нибудь новое.", color = Color(0xFFCAC6D5))
+                                Box(
+                                    Modifier.size(width = 76.dp, height = 48.dp).clip(CircleShape)
+                                        .background(Violet).clickable(enabled = !loading) { playRandomAudius() },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text("▶", color = Color(0xFF17121F), style = MaterialTheme.typography.headlineSmall)
+                                }
                             }
                         }
                     }
+                } else {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        if (selectedTab == PlayerTab.LIBRARY) "Музыка на телефоне" else "Твои любимые треки",
+                        style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold
+                    )
                 }
 
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text("Трек или исполнитель", color = Muted) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(18.dp),
-                    trailingIcon = {
-                        Text("⌕", modifier = Modifier.clickable(enabled = !loading) { search() }.padding(12.dp),
-                            color = Violet, style = MaterialTheme.typography.headlineSmall)
-                    },
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = Violet,
-                        unfocusedBorderColor = Color(0xFF343541),
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White,
-                        cursorColor = Violet
-                    )
-                )
-
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (source == MusicSource.AUDIUS) "Популярное в Audius" else "Моя библиотека",
+                    Text(
+                        when (selectedTab) {
+                            PlayerTab.HOME -> "Популярное в Audius"
+                            PlayerTab.LIBRARY -> "Моя библиотека"
+                            PlayerTab.FAVORITES -> "Избранные треки"
+                        },
                         style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
-                        modifier = Modifier.weight(1f))
+                        modifier = Modifier.weight(1f)
+                    )
                     Text(if (loading) "ЗАГРУЗКА…" else status, color = Muted,
                         style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                }
+
+                val visibleTracks = when (selectedTab) {
+                    PlayerTab.HOME -> results.filter { it.source == MusicSource.AUDIUS }
+                    PlayerTab.LIBRARY -> results.filter { it.source == MusicSource.LOCAL }
+                    PlayerTab.FAVORITES -> favorites.toList()
+                }
+
+                if (selectedTab == PlayerTab.FAVORITES && visibleTracks.isEmpty()) {
+                    Text("Здесь появятся треки, которые ты отметишь сердечком.", color = Muted,
+                        modifier = Modifier.padding(top = 8.dp))
                 }
 
                 LazyColumn(
@@ -352,7 +373,7 @@ private fun OpenTuneScreen(player: MediaController?) {
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     contentPadding = PaddingValues(bottom = 14.dp)
                 ) {
-                    items(results, key = { it.id }) { track ->
+                    items(visibleTracks, key = { it.id }) { track ->
                         Row(
                             Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
                                 .background(Panel).clickable { play(track) }.padding(14.dp),
@@ -367,12 +388,39 @@ private fun OpenTuneScreen(player: MediaController?) {
                                 Text(track.title, maxLines = 1, fontWeight = FontWeight.SemiBold)
                                 Text(track.artist, maxLines = 1, color = Muted, style = MaterialTheme.typography.bodySmall)
                             }
+                            Text(
+                                if (favorites.any { it.id == track.id }) "♥" else "♡",
+                                modifier = Modifier.clickable {
+                                    if (favorites.any { it.id == track.id }) favorites.removeAll { it.id == track.id }
+                                    else favorites.add(track)
+                                }.padding(horizontal = 10.dp, vertical = 6.dp),
+                                color = Violet, style = MaterialTheme.typography.titleLarge
+                            )
                             Text("▶", color = Violet)
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun BottomNavItem(icon: String, label: String, selected: Boolean, onClick: () -> Unit) {
+    Column(
+        Modifier.widthIn(min = 88.dp).fillMaxHeight().clickable(onClick = onClick).padding(top = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Box(
+            Modifier.width(26.dp).height(3.dp).clip(RoundedCornerShape(3.dp))
+                .background(if (selected) Violet else Color.Transparent)
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(icon, color = if (selected) Violet else Color(0xFFB4B0C2),
+            style = MaterialTheme.typography.titleLarge)
+        Text(label, color = if (selected) Violet else Color(0xFFB4B0C2),
+            style = MaterialTheme.typography.labelSmall, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
     }
 }
 
