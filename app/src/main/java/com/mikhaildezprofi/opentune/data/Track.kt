@@ -1,6 +1,6 @@
 package com.mikhaildezprofi.opentune.data
 
-enum class MusicSource { AUDIUS, SOUNDCLOUD, LOCAL }
+enum class MusicSource { AUDIUS, LOCAL }
 
 data class Track(
     val id: String,
@@ -15,7 +15,6 @@ data class Track(
     val sourceLabel: String
         get() = when (source) {
             MusicSource.AUDIUS -> "Audius"
-            MusicSource.SOUNDCLOUD -> "SoundCloud"
             MusicSource.LOCAL -> "На телефоне"
         }
 }
